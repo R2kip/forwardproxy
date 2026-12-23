@@ -305,19 +305,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		// before attempting to connect to origin to reduce response latency.
 		// We merely close the connection if Open fails.
 
-		// Creates a padding header with length in [30, 30+32)
-		paddingLen := rand.Intn(32) + 30
-		padding := make([]byte, paddingLen)
-		bits := rand.Uint64()
-		for i := 0; i < 16; i++ {
-			// Codes that won't be Huffman coded.
-			padding[i] = "!#$()+<>?@[]^`{}"[bits&15]
-			bits >>= 4
+		// Only negotiate padding when the client requested it. Sending the
+		// Padding response header unconditionally (or with a fixed tail) makes
+		// the server trivially fingerprintable.
+		padding := r.Header.Get("Padding") != ""
+		if padding {
+			// Creates a padding header with length in [30, 30+32)
+			const paddingAlphabet = "!#$()+<>?@[]^`{}"
+			paddingLen := rand.Intn(32) + 30
+			value := make([]byte, paddingLen)
+			for i := range value {
+				// Codes that won't be Huffman coded.
+				value[i] = paddingAlphabet[rand.Intn(len(paddingAlphabet))]
+			}
+			w.Header().Set("Padding", string(value))
 		}
-		for i := 16; i < paddingLen; i++ {
-			padding[i] = '~'
-		}
-		w.Header().Set("Padding", string(padding))
 
 		w.WriteHeader(http.StatusOK)
 		err := http.NewResponseController(w).Flush()
@@ -356,7 +358,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 				}
 			}
 			defer r.Body.Close()
-			return dualStream(targetConn, r.Body, w, r.Header.Get("Padding") != "")
+			return dualStream(targetConn, r.Body, w, padding)
 		}
 
 		panic("There was a check for http version, yet it's incorrect")
@@ -717,7 +719,7 @@ func flushingIoCopy(dst io.Writer, src io.Reader, buf []byte, paddingType int) (
 				buf[1] = byte(nr % 256)
 				buf[2] = byte(paddingSize)
 				for i := 0; i < paddingSize; i++ {
-					buf[3+nr+i] = 0
+					buf[3+nr+i] = byte(rand.Intn(256))
 				}
 				nr += 3 + paddingSize
 			}
