@@ -42,6 +42,7 @@ import (
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/caddyserver/forwardproxy/httpclient"
+	"github.com/sagernet/sing/common/uot"
 	"go.uber.org/zap"
 	"golang.org/x/net/proxy"
 )
@@ -521,6 +522,23 @@ func (h Handler) dialContextCheckACL(ctx context.Context, network, hostPort stri
 	if err != nil {
 		// return nil, &proxyError{S: err.Error(), Code: http.StatusBadRequest}
 		return nil, caddyhttp.Error(http.StatusBadRequest, err)
+	}
+
+	// SagerNet/sing-box UDP-over-TCP (UoT): the client CONNECTs to a magic
+	// address and multiplexes UDP packets inside the TCP tunnel.
+	if host == uot.MagicAddress {
+		udpConn, err := net.ListenUDP("udp", nil)
+		if err != nil {
+			return nil, err
+		}
+		return uot.NewServerConn(udpConn, uot.Version), nil
+	}
+	if host == uot.LegacyMagicAddress {
+		udpConn, err := net.ListenUDP("udp", nil)
+		if err != nil {
+			return nil, err
+		}
+		return uot.NewServerConn(udpConn, uot.LegacyVersion), nil
 	}
 
 	if h.upstream != nil {
